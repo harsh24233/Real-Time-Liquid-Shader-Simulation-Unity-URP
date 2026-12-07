@@ -139,6 +139,7 @@ public class ShowcaseCameraController : MonoBehaviour
     private Vector3 dragOffset = Vector3.zero;
     private GizmoAxis activeGizmoAxis = GizmoAxis.None;
     private RotateAxis activeRotateAxis = RotateAxis.None;
+    private bool impactClickMode = false;
 
     // Texture for OnGUI line drawing
     private static Texture2D lineTex;
@@ -255,12 +256,23 @@ public class ShowcaseCameraController : MonoBehaviour
         RefreshAllVessels();
     }
 
+    private static T[] FindAllSceneObjects<T>() where T : Object
+    {
+#if UNITY_6000_0_OR_NEWER
+        return FindObjectsByType<T>();
+#elif UNITY_2022_2_OR_NEWER
+        return FindObjectsByType<T>(FindObjectsSortMode.None);
+#else
+        return FindObjectsOfType<T>();
+#endif
+    }
+
     public void RefreshAllVessels()
     {
         allVessels.Clear();
 
         // 0. Find Week 10 Enclosed Cracking & Outflow structures
-        var week10List = FindObjectsByType<Week10FluidCrackingFlowController>();
+        var week10List = FindAllSceneObjects<Week10FluidCrackingFlowController>();
         System.Array.Sort(week10List, (a, b) => a.transform.position.x.CompareTo(b.transform.position.x));
         foreach (var v in week10List)
         {
@@ -268,7 +280,7 @@ public class ShowcaseCameraController : MonoBehaviour
         }
 
         // 0b. Find Universal Adaptive Fluid structures
-        var universalList = FindObjectsByType<UniversalAdaptiveFluidController>();
+        var universalList = FindAllSceneObjects<UniversalAdaptiveFluidController>();
         System.Array.Sort(universalList, (a, b) => a.transform.position.x.CompareTo(b.transform.position.x));
         foreach (var v in universalList)
         {
@@ -276,7 +288,7 @@ public class ShowcaseCameraController : MonoBehaviour
         }
 
         // 1. Find Week 9 realistic dynamics structures
-        var week9List = FindObjectsByType<Week9FluidDynamicsController>();
+        var week9List = FindAllSceneObjects<Week9FluidDynamicsController>();
         System.Array.Sort(week9List, (a, b) => a.transform.position.x.CompareTo(b.transform.position.x));
         foreach (var v in week9List)
         {
@@ -284,7 +296,7 @@ public class ShowcaseCameraController : MonoBehaviour
         }
 
         // 2. Find Week 8 arbitrary geometry vessels
-        var week2List = FindObjectsByType<ArbitraryViscousFluidFriction>();
+        var week2List = FindAllSceneObjects<ArbitraryViscousFluidFriction>();
         System.Array.Sort(week2List, (a, b) => a.transform.position.x.CompareTo(b.transform.position.x));
         foreach (var v in week2List)
         {
@@ -292,7 +304,7 @@ public class ShowcaseCameraController : MonoBehaviour
         }
 
         // 3. Find Week 7 baseline containers
-        var week1List = FindObjectsByType<ViscousLiquidWobble>();
+        var week1List = FindAllSceneObjects<ViscousLiquidWobble>();
         System.Array.Sort(week1List, (a, b) => a.transform.position.x.CompareTo(b.transform.position.x));
         foreach (var v in week1List)
         {
@@ -300,7 +312,7 @@ public class ShowcaseCameraController : MonoBehaviour
         }
 
         // 4. Find LiquidWobble original bottles
-        var origList = FindObjectsByType<LiquidWobble>();
+        var origList = FindAllSceneObjects<LiquidWobble>();
         foreach (var v in origList)
         {
             if (v != null) RegisterVessel(v.name, v.transform, null, null, v, null, null, null);
@@ -575,9 +587,10 @@ public class ShowcaseCameraController : MonoBehaviour
         if (kb.digit7Key.wasPressedThisFrame) sel.SetFluid(6);
 
         // 7. Week 10 Structural Cracking / Repair via [K] and [R] keys
-        if (kb.kKey.wasPressedThisFrame && sel.Week10Sim != null)
+        if (kb.kKey.wasPressedThisFrame)
         {
-            sel.Week10Sim.TriggerStructuralCrack();
+            if (sel.Week10Sim != null) sel.Week10Sim.TriggerStructuralCrack();
+            else if (sel.UniversalSim != null) sel.UniversalSim.TriggerCrack();
         }
 
         // 8. Dynamic Fill Adjustment with [ and ] bracket keys
@@ -621,6 +634,28 @@ public class ShowcaseCameraController : MonoBehaviour
         bool isShiftHeld = kb != null && (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed);
         bool isMiddlePressed = mouse.middleButton.wasPressedThisFrame;
         bool isMiddleHeld = mouse.middleButton.isPressed;
+
+        // 0. Hover + [F] hotkey OR [Impact Click] toggle fractures EXACT glass mesh location under cursor
+        bool fCrackPressed = kb != null && kb.fKey.wasPressedThisFrame && !insideHUD;
+        bool impactClickPressed = impactClickMode && mouse.leftButton.wasPressedThisFrame && !isShiftHeld && !insideHUD;
+        if (fCrackPressed || impactClickPressed)
+        {
+            if (TryRaycastAllGlassVessels(ray, out VesselEntry impactVessel, out Vector3 impactPos, out Vector3 impactNorm))
+            {
+                activeVesselIndex = allVessels.IndexOf(impactVessel);
+                isDraggingVessel = false;
+                if (impactVessel.Week10Sim != null)
+                {
+                    impactVessel.Week10Sim.TriggerCrackAtImpact(impactPos, impactNorm);
+                    return;
+                }
+                else if (impactVessel.UniversalSim != null)
+                {
+                    impactVessel.UniversalSim.TriggerCrackAtImpact(impactPos, impactNorm);
+                    return;
+                }
+            }
+        }
 
         // 1. Mouse Button Down (Left Click or Middle Click)
         if ((mouse.leftButton.wasPressedThisFrame || isMiddlePressed) && !insideHUD)
@@ -1189,6 +1224,7 @@ public class ShowcaseCameraController : MonoBehaviour
                     if (GUILayout.Button("<b>[CRACK ENCLOSURE (K)]</b>")) sel.UniversalSim.TriggerCrack();
                     GUI.backgroundColor = Color.white;
                 }
+                impactClickMode = GUILayout.Toggle(impactClickMode, "Impact Click [F]");
                 GUILayout.EndHorizontal();
 
                 if (sel.UniversalSim.isCracked)
@@ -1267,6 +1303,7 @@ public class ShowcaseCameraController : MonoBehaviour
                     if (GUILayout.Button("<b>[CRACK ENCLOSURE (K)]</b>")) sel.Week10Sim.TriggerStructuralCrack();
                     GUI.backgroundColor = Color.white;
                 }
+                impactClickMode = GUILayout.Toggle(impactClickMode, "Impact Click [F]");
                 GUILayout.EndHorizontal();
 
                 // Real-time Torricelli Jet & Drainage Telemetry
@@ -1589,15 +1626,140 @@ public class ShowcaseCameraController : MonoBehaviour
         GUILayout.EndArea();
     }
 
+    private bool TryRaycastAllGlassVessels(Ray worldRay, out VesselEntry hitVessel, out Vector3 hitWorldPos, out Vector3 hitWorldNorm)
+    {
+        hitVessel = null;
+        hitWorldPos = Vector3.zero;
+        hitWorldNorm = Vector3.up;
+        float bestWorldDist = float.MaxValue;
+
+        for (int vIdx = 0; vIdx < allVessels.Count; vIdx++)
+        {
+            VesselEntry entry = allVessels[vIdx];
+            if (entry == null || entry.Transform == null) continue;
+
+            Renderer rend = null;
+            Mesh mesh = null;
+            if (entry.Week10Sim != null)
+            {
+                rend = entry.Week10Sim.GlassRenderer;
+                mesh = entry.Week10Sim.OriginalGlassMesh;
+            }
+            else if (entry.UniversalSim != null)
+            {
+                rend = entry.UniversalSim.ContainerRenderer;
+                mesh = entry.UniversalSim.OriginalContainerMesh;
+            }
+
+            if (rend != null && mesh != null && mesh.isReadable)
+            {
+                if (TryRaycastMeshTriangles(worldRay, rend.transform, mesh, out float wDist, out Vector3 wPos, out Vector3 wNorm))
+                {
+                    if (wDist < bestWorldDist)
+                    {
+                        bestWorldDist = wDist;
+                        hitVessel = entry;
+                        hitWorldPos = wPos;
+                        hitWorldNorm = wNorm;
+                    }
+                }
+            }
+            else if (entry.Collider != null && entry.Collider.Raycast(worldRay, out RaycastHit cHit, 100f))
+            {
+                if (cHit.distance < bestWorldDist)
+                {
+                    bestWorldDist = cHit.distance;
+                    hitVessel = entry;
+                    hitWorldPos = cHit.point;
+                    hitWorldNorm = cHit.normal;
+                }
+            }
+        }
+
+        return hitVessel != null;
+    }
+
+    private static bool TryRaycastMeshTriangles(Ray worldRay, Transform meshTransform, Mesh mesh, out float bestWorldDist, out Vector3 hitWorldPos, out Vector3 hitWorldNorm)
+    {
+        bestWorldDist = float.MaxValue;
+        hitWorldPos = Vector3.zero;
+        hitWorldNorm = Vector3.up;
+
+        Vector3 localOrigin = meshTransform.InverseTransformPoint(worldRay.origin);
+        Vector3 localDir = meshTransform.InverseTransformDirection(worldRay.direction);
+        if (localDir.sqrMagnitude < 1e-12f) return false;
+        Ray localRay = new Ray(localOrigin, localDir.normalized);
+
+        if (!mesh.bounds.IntersectRay(localRay)) return false;
+
+        Vector3[] verts = mesh.vertices;
+        int[] tris = mesh.triangles;
+        if (verts == null || tris == null || tris.Length < 3) return false;
+
+        Vector3 meshCenter = mesh.bounds.center;
+        bool hitAny = false;
+        Vector3 bestLocalPos = Vector3.zero;
+        Vector3 bestLocalNorm = Vector3.up;
+        float bestLocalDist = float.MaxValue;
+
+        for (int i = 0; i < tris.Length; i += 3)
+        {
+            Vector3 v0 = verts[tris[i]];
+            Vector3 v1 = verts[tris[i + 1]];
+            Vector3 v2 = verts[tris[i + 2]];
+
+            Vector3 e1 = v1 - v0;
+            Vector3 e2 = v2 - v0;
+            Vector3 pvec = Vector3.Cross(localRay.direction, e2);
+            float det = Vector3.Dot(e1, pvec);
+            if (Mathf.Abs(det) < 1e-8f) continue;
+
+            float invDet = 1f / det;
+            Vector3 tvec = localRay.origin - v0;
+            float u = Vector3.Dot(tvec, pvec) * invDet;
+            if (u < 0f || u > 1f) continue;
+
+            Vector3 qvec = Vector3.Cross(tvec, e1);
+            float v = Vector3.Dot(localRay.direction, qvec) * invDet;
+            if (v < 0f || u + v > 1f) continue;
+
+            float t = Vector3.Dot(e2, qvec) * invDet;
+            if (t > 0.0001f && t < bestLocalDist)
+            {
+                bestLocalDist = t;
+                bestLocalPos = localRay.origin + localRay.direction * t;
+                Vector3 triNorm = Vector3.Cross(e1, e2);
+                if (triNorm.sqrMagnitude > 1e-10f)
+                {
+                    triNorm.Normalize();
+                    if (Vector3.Dot(triNorm, localRay.direction) > 0f) triNorm = -triNorm;
+                    bestLocalNorm = triNorm;
+                }
+                else
+                {
+                    bestLocalNorm = (bestLocalPos - meshCenter).normalized;
+                }
+                hitAny = true;
+            }
+        }
+
+        if (!hitAny) return false;
+
+        hitWorldPos = meshTransform.TransformPoint(bestLocalPos);
+        hitWorldNorm = meshTransform.TransformDirection(bestLocalNorm).normalized;
+        bestWorldDist = Vector3.Distance(worldRay.origin, hitWorldPos);
+        return true;
+    }
+
     public void RestartAllWeek10Vessels()
     {
-        var w10List = FindObjectsByType<Week10FluidCrackingFlowController>();
+        var w10List = FindAllSceneObjects<Week10FluidCrackingFlowController>();
         foreach (var w in w10List)
         {
             if (w != null) w.ResetVessel();
         }
 
-        var uList = FindObjectsByType<UniversalAdaptiveFluidController>();
+        var uList = FindAllSceneObjects<UniversalAdaptiveFluidController>();
         foreach (var u in uList)
         {
             if (u != null) u.ResetVessel();
